@@ -1,4 +1,4 @@
-name: CI
+name: Build App
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  build-app:
     runs-on: ubuntu-latest
 
     steps:
@@ -23,13 +23,29 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Build project
+      - name: Build application
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew build
+            if ./gradlew tasks --all | grep -q "assemble"; then
+              ./gradlew assembleDebug
+            else
+              ./gradlew build
+            fi
           elif [ -f "./pom.xml" ]; then
             mvn -B package --file pom.xml
           else
             ls -la
           fi
+
+      - name: Upload built application artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-app
+          path: |
+            **/*.apk
+            **/*.aab
+            target/*.jar
+            build/libs/*.jar
+          if-no-files-found: ignore
