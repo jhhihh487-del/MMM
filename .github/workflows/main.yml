@@ -1,0 +1,99 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+env:
+  QNN_VERSION: 2.51.0.260929
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Fallback: if the project was uploaded without git submodules,
+      # the 3rdparty folders are empty, so clone them from .gitmodules.
+      - name: Fetch missing third-party libraries
+        run: |
+          git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | while read -r key path; do
+            url=$(git config -f .gitmodules --get "${key%.path}.url")
+            if [ -z "$(ls -A "$path" 2>/dev/null)" ]; then
+              echo "Cloning $url -> $path"
+              rm -rf "$path"
+              git clone --depth 1 --recurse-submodules --shallow-submodules "$url" "$path"
+            fi
+          done
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Set up Android SDK and NDK r28
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build cmake unzip
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          # CMakePresets.json hardcodes this NDK path
+          sudo mkdir -p /data
+          sudo ln -sfn "$ANDROID_HOME/ndk/28.2.13676358" /data/android-ndk-r28
+
+      - name: Download Qualcomm AI Runtime SDK (QNN)
+        run: |
+          curl -fL --retry 3 -o qairt.zip \
+            "https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${QNN_VERSION}/v${QNN_VERSION}.zip"
+          unzip -q qairt.zip -d qairt_sdk
+          rm qairt.zip
+          QNN_DIR=$(find qairt_sdk -maxdepth 3 -type d -name "${QNN_VERSION}" | head -n 1)
+          echo "QNN_SDK_ROOT=$GITHUB_WORKSPACE/$QNN_DIR" >> "$GITHUB_ENV"
+
+      - name: Build native library (libstable_diffusion_core.so)
+        working-directory: app/src/main/cpp
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Prepare signing key
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "STORE_PASS=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "KEY_PASS=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks" \
+              -alias key0 -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android123 -keypass android123 \
+              -dname "CN=Local Dream, O=Arabic, C=SA"
+            echo "STORE_PASS=android123" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=key0" >> "$GITHUB_ENV"
+            echo "KEY_PASS=android123" >> "$GITHUB_ENV"
+          fi
+          echo "STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleBasicRelease --no-daemon --stacktrace \
+            -PRELEASE_STORE_FILE="$STORE_FILE" \
+            -PRELEASE_STORE_PASSWORD="$STORE_PASS" \
+            -PRELEASE_KEY_ALIAS="$KEY_ALIAS" \
+            -PRELEASE_KEY_PASSWORD="$KEY_PASS"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalDream-Arabic-APK
+          path: app/build/outputs/apk/**/*.apk
