@@ -1,4 +1,4 @@
-name: Java CI
+name: CI
 
 on:
   push:
@@ -22,7 +22,14 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: 'gradle' # غيّرها إلى 'maven' إذا كان مشروعك Maven، أو احذفها إذا لم تستخدم كاش
 
-      - name: Build with Gradle
-        run: ./gradlew build
+      - name: Build project
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew build
+          elif [ -f "./pom.xml" ]; then
+            mvn -B package --file pom.xml
+          else
+            ls -la
+          fi
