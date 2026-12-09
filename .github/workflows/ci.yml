@@ -1,4 +1,4 @@
-name: Build App
+name: Build App from ZIP
 
 on:
   push:
@@ -23,26 +23,41 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Extract NNN.zip
+        run: |
+          mkdir -p project_src
+          unzip -q NNN.zip -d project_src
+          ls -la project_src
+
       - name: Build application
         run: |
-          if [ -f "./gradlew" ]; then
+          GRADLEW_PATH=$(find project_src -name "gradlew" -type f | head -n 1)
+          POM_PATH=$(find project_src -name "pom.xml" -type f | head -n 1)
+
+          if [ -n "$GRADLEW_PATH" ]; then
+            APP_DIR=$(dirname "$GRADLEW_PATH")
+            echo "وجدت مشروع Gradle في: $APP_DIR"
+            cd "$APP_DIR"
             chmod +x ./gradlew
             if ./gradlew tasks --all | grep -q "assemble"; then
               ./gradlew assembleDebug --stacktrace
             else
               ./gradlew build --stacktrace
             fi
-          elif [ -f "./pom.xml" ]; then
+          elif [ -n "$POM_PATH" ]; then
+            APP_DIR=$(dirname "$POM_PATH")
+            echo "وجدت مشروع Maven في: $APP_DIR"
+            cd "$APP_DIR"
             mvn -B package --file pom.xml
           else
-            echo "لا يوجد ملف gradlew أو pom.xml في جذر المستودع"
-            ls -la
+            echo "لم يتم العثور على gradlew أو pom.xml داخل NNN.zip. هذه محتويات project_src:"
+            find project_src -maxdepth 3
             exit 1
           fi
 
       - name: List generated build files
         run: |
-          find . \( -name "*.apk" -o -name "*.aab" -o -name "*.jar" \) -not -path "./.gradle/*"
+          find project_src \( -name "*.apk" -o -name "*.aab" -o -name "*.jar" \) -not -path "*/.gradle/*"
 
       - name: Upload built application artifacts
         if: success()
@@ -50,8 +65,8 @@ jobs:
         with:
           name: built-app
           path: |
-            **/*.apk
-            **/*.aab
-            target/*.jar
-            build/libs/*.jar
+            project_src/**/*.apk
+            project_src/**/*.aab
+            project_src/**/target/*.jar
+            project_src/**/build/libs/*.jar
           if-no-files-found: error
