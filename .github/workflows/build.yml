@@ -28,15 +28,21 @@ jobs:
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             if ./gradlew tasks --all | grep -q "assemble"; then
-              ./gradlew assembleDebug
+              ./gradlew assembleDebug --stacktrace
             else
-              ./gradlew build
+              ./gradlew build --stacktrace
             fi
           elif [ -f "./pom.xml" ]; then
             mvn -B package --file pom.xml
           else
+            echo "لا يوجد ملف gradlew أو pom.xml في جذر المستودع"
             ls -la
+            exit 1
           fi
+
+      - name: List generated build files
+        run: |
+          find . \( -name "*.apk" -o -name "*.aab" -o -name "*.jar" \) -not -path "./.gradle/*"
 
       - name: Upload built application artifacts
         if: success()
@@ -48,4 +54,4 @@ jobs:
             **/*.aab
             target/*.jar
             build/libs/*.jar
-          if-no-files-found: ignore
+          if-no-files-found: error
