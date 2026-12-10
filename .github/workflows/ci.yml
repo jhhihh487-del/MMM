@@ -39,6 +39,21 @@ jobs:
             echo "وجدت مشروع Gradle في: $APP_DIR"
             cd "$APP_DIR"
             chmod +x ./gradlew
+
+            # إنشاء keystore.jks تلقائياً إذا كان ملف app/keystore.jks غير موجود
+            if [ -d "app" ] && [ ! -f "app/keystore.jks" ]; then
+              echo "توليد ملف app/keystore.jks مؤقت للبناء..."
+              keytool -genkeypair -v \
+                -keystore app/keystore.jks \
+                -alias androiddebugkey \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass android \
+                -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+
             if ./gradlew tasks --all | grep -q "assemble"; then
               ./gradlew assembleDebug --stacktrace
             else
