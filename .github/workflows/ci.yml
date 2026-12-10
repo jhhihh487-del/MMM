@@ -29,6 +29,13 @@ jobs:
           unzip -q NNN.zip -d project_src
 
       - name: Build application
+        env:
+          ORG_GRADLE_PROJECT_storePassword: android
+          ORG_GRADLE_PROJECT_keyPassword: android
+          ORG_GRADLE_PROJECT_keyAlias: androiddebugkey
+          ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD: android
+          ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: android
+          ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS: androiddebugkey
         run: |
           GRADLEW_PATH=$(find project_src -name "gradlew" -type f | head -n 1)
           POM_PATH=$(find project_src -name "pom.xml" -type f | head -n 1)
@@ -40,40 +47,40 @@ jobs:
             chmod +x ./gradlew
 
             KEYSTORE_FILE="app/keystore.jks"
-            KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
-            KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
-
             if [ -d "app" ] && [ ! -f "$KEYSTORE_FILE" ]; then
-              echo "توليد $KEYSTORE_FILE بالاسم المستعار $KEY_ALIAS..."
               keytool -genkeypair -v \
                 -keystore "$KEYSTORE_FILE" \
-                -alias "$KEY_ALIAS" \
+                -alias androiddebugkey \
                 -keyalg RSA \
                 -keysize 2048 \
                 -validity 10000 \
-                -storepass "$KEYSTORE_PASS" \
-                -keypass "$KEYSTORE_PASS" \
+                -storepass android \
+                -keypass android \
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
 
-            set +e
+            # إضافة قيم احتياطية إلى gradle.properties إذا لم تكن معرفة
+            touch gradle.properties
+            for prop in \
+              "storePassword=android" \
+              "keyPassword=android" \
+              "keyAlias=androiddebugkey" \
+              "RELEASE_STORE_PASSWORD=android" \
+              "RELEASE_KEY_PASSWORD=android" \
+              "RELEASE_KEY_ALIAS=androiddebugkey" \
+              "RELEASE_STORE_FILE=app/keystore.jks"
+            do
+              key_name="${prop%%=*}"
+              if ! grep -q "^${key_name}=" gradle.properties; then
+                echo "$prop" >> gradle.properties
+              fi
+            done
+
             if ./gradlew tasks --all | grep -q "assemble"; then
-              ./gradlew assembleDebug > gradle_output.log 2>&1
+              ./gradlew assembleDebug
             else
-              ./gradlew build > gradle_output.log 2>&1
+              ./gradlew build
             fi
-            EXIT_CODE=$?
-            set -e
-
-            if [ $EXIT_CODE -ne 0 ]; then
-              echo "=== ملخص أسباب فشل Gradle ==="
-              grep -n -E "(> Task .* FAILED|What went wrong:|Reason:|Execution failed for task|A problem was found with the configuration)" gradle_output.log || true
-              echo "=== آخر 60 سطراً قبل الـ stacktrace ==="
-              grep -v "^\s*at " gradle_output.log | tail -n 60
-              exit $EXIT_CODE
-            fi
-
-            cat gradle_output.log
           elif [ -n "$POM_PATH" ]; then
             APP_DIR=$(dirname "$POM_PATH")
             echo "وجدت مشروع Maven في: $APP_DIR"
