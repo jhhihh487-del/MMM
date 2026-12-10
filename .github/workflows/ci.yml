@@ -27,7 +27,6 @@ jobs:
         run: |
           mkdir -p project_src
           unzip -q NNN.zip -d project_src
-          ls -la project_src
 
       - name: Build application
         run: |
@@ -40,32 +39,48 @@ jobs:
             cd "$APP_DIR"
             chmod +x ./gradlew
 
-            # إنشاء keystore.jks تلقائياً إذا كان ملف app/keystore.jks غير موجود
-            if [ -d "app" ] && [ ! -f "app/keystore.jks" ]; then
-              echo "توليد ملف app/keystore.jks مؤقت للبناء..."
+            KEYSTORE_FILE="app/keystore.jks"
+            KEY_ALIAS="${KEY_ALIAS:-androiddebugkey}"
+            KEYSTORE_PASS="${KEYSTORE_PASS:-android}"
+
+            if [ -d "app" ] && [ ! -f "$KEYSTORE_FILE" ]; then
+              echo "توليد $KEYSTORE_FILE بالاسم المستعار $KEY_ALIAS..."
               keytool -genkeypair -v \
-                -keystore app/keystore.jks \
-                -alias androiddebugkey \
+                -keystore "$KEYSTORE_FILE" \
+                -alias "$KEY_ALIAS" \
                 -keyalg RSA \
                 -keysize 2048 \
                 -validity 10000 \
-                -storepass android \
-                -keypass android \
+                -storepass "$KEYSTORE_PASS" \
+                -keypass "$KEYSTORE_PASS" \
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
 
+            set +e
             if ./gradlew tasks --all | grep -q "assemble"; then
-              ./gradlew assembleDebug --stacktrace
+              ./gradlew assembleDebug > gradle_output.log 2>&1
             else
-              ./gradlew build --stacktrace
+              ./gradlew build > gradle_output.log 2>&1
             fi
+            EXIT_CODE=$?
+            set -e
+
+            if [ $EXIT_CODE -ne 0 ]; then
+              echo "=== ملخص أسباب فشل Gradle ==="
+              grep -n -E "(> Task .* FAILED|What went wrong:|Reason:|Execution failed for task|A problem was found with the configuration)" gradle_output.log || true
+              echo "=== آخر 60 سطراً قبل الـ stacktrace ==="
+              grep -v "^\s*at " gradle_output.log | tail -n 60
+              exit $EXIT_CODE
+            fi
+
+            cat gradle_output.log
           elif [ -n "$POM_PATH" ]; then
             APP_DIR=$(dirname "$POM_PATH")
             echo "وجدت مشروع Maven في: $APP_DIR"
             cd "$APP_DIR"
             mvn -B package --file pom.xml
           else
-            echo "لم يتم العثور على gradlew أو pom.xml داخل NNN.zip. هذه محتويات project_src:"
+            echo "لم يتم العثور على gradlew أو pom.xml داخل NNN.zip"
             find project_src -maxdepth 3
             exit 1
           fi
